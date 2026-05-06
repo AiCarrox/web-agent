@@ -1,0 +1,27 @@
+{
+  "name": "@web-agent/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@web-agent/shared": "workspace:*",
+    "hono": "^4.6.10",
+    "@hono/node-server": "^1.13.7",
+    "better-sqlite3": "^11.5.0",
+    "argon2": "^0.41.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "tsx": "^4.19.2",
+    "@types/node": "^22.9.0",
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/ws": "^8.5.13"
+  }
+}

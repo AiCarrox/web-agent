@@ -1,0 +1,16 @@
+services:
+  app:
+    image: web-agent:dev
+    container_name: web-agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - web_agent_data:/app/data
+      - web_agent_config:/app/config
+      - web_agent_logs:/app/logs
+
+volumes:
+  web_agent_data:
+  web_agent_config:
+  web_agent_logs:
