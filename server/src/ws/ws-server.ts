@@ -1,5 +1,6 @@
 import { WebSocketServer, type WebSocket } from 'ws';
 import { WsClientMessage } from '@web-agent/shared';
+import type { AttachmentService } from '../attachments/attachment.service.js';
 import type { AuthService } from '../auth/auth.service.js';
 import type { DB } from '../db/database.js';
 import type { ProcessRegistry } from '../process/process-registry.js';
@@ -17,6 +18,7 @@ export interface WsServerOptions {
   authService: AuthService;
   db?: DB;
   sessions?: SessionService;
+  attachments?: AttachmentService;
   processRegistry?: ProcessRegistry;
   idempotency?: IdempotencyService;
   subscriptions?: SubscriptionRegistry;
@@ -114,10 +116,11 @@ export function createWsServer(opts: WsServerOptions): WsServerHandle {
   };
 
   let dispatcher: WsDispatcher | null = null;
-  if (opts.db && opts.sessions && opts.processRegistry && opts.idempotency) {
+  if (opts.db && opts.sessions && opts.attachments && opts.processRegistry && opts.idempotency) {
     dispatcher = new WsDispatcher({
       db: opts.db,
       sessions: opts.sessions,
+      attachments: opts.attachments,
       processRegistry: opts.processRegistry,
       idempotency: opts.idempotency,
       send,

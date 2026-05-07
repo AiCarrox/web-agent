@@ -17,7 +17,11 @@ import {
   patchSession,
   uploadAttachment,
 } from '../lib/api';
-import { composerStore } from '../state/composer.store';
+import {
+  composerAttachmentFromDto,
+  composerStore,
+  type ComposerAttachment,
+} from '../state/composer.store';
 
 export const COMPOSER_MAX_ATTACHMENTS = 10;
 
@@ -41,6 +45,9 @@ export function InputComposer({
   const [uploadCount, setUploadCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [slashError, setSlashError] = useState<string | null>(null);
+  const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>(
+    () => composerStore.getState().attachments,
+  );
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
   const uploading = uploadCount > 0;
@@ -48,6 +55,8 @@ export function InputComposer({
   useEffect(() => {
     onUploadingChange?.(uploading);
   }, [uploading, onUploadingChange]);
+
+  useEffect(() => composerStore.subscribe((s) => setComposerAttachments(s.attachments)), []);
 
   const menuItems: SlashCommandSpec[] = useMemo(() => {
     const t = text.trimStart();
@@ -100,10 +109,14 @@ export function InputComposer({
     requestAnimationFrame(() => taRef.current?.focus());
   }
 
-  async function uploadFiles(files: File[]): Promise<void> {
+  async function uploadFiles(
+    files: File[],
+    opts: { insertIntoText?: boolean; selectionStart?: number; selectionEnd?: number } = {},
+  ): Promise<void> {
     if (files.length === 0) return;
     setError(null);
-    const current = composerStore.getState().attachments.length;
+    const currentAttachments = composerStore.getState().attachments;
+    const current = currentAttachments.length;
     const room = COMPOSER_MAX_ATTACHMENTS - current;
     if (room <= 0) {
       setError(`已达到附件数量上限 ${COMPOSER_MAX_ATTACHMENTS}`);
@@ -130,17 +143,21 @@ export function InputComposer({
     }
     if (valid.length === 0) return;
     setUploadCount((c) => c + valid.length);
+    const snippets: string[] = [];
+    let imageCount = currentAttachments.filter((a) => a.kind === 'image').length;
     for (const f of valid) {
       try {
         const dto = await uploadAttachment(f, { sessionId });
-        composerStore.addAttachments([
-          {
-            id: dto.id,
-            name: dto.userLabel,
-            size: dto.sizeBytes,
-            contentType: dto.mime,
-          },
-        ]);
+        const attachment = composerAttachmentFromDto(dto);
+        composerStore.addAttachments([attachment]);
+        if (opts.insertIntoText) {
+          if (attachment.kind === 'image') {
+            imageCount += 1;
+            snippets.push(`[Image #${imageCount}]`);
+          } else if (attachment.absPath) {
+            snippets.push(attachment.absPath);
+          }
+        }
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e);
         setError(`上传失败：${f.name} · ${m}`);
@@ -148,6 +165,30 @@ export function InputComposer({
         setUploadCount((c) => Math.max(0, c - 1));
       }
     }
+    if (opts.insertIntoText && snippets.length > 0) {
+      insertTextAtRange(snippets.join(' '), opts.selectionStart, opts.selectionEnd);
+    }
+  }
+
+  function insertTextAtRange(snippet: string, start?: number, end?: number): void {
+    setText((prev) => {
+      const s = clampIndex(start ?? prev.length, prev.length);
+      const e = clampIndex(end ?? s, prev.length);
+      const before = prev.slice(0, s);
+      const after = prev.slice(e);
+      const prefix = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+      const suffix = after.length > 0 && !/^\s/.test(after) ? ' ' : '';
+      const insertion = `${prefix}${snippet}${suffix}`;
+      const next = `${before}${insertion}${after}`;
+      const pos = before.length + insertion.length;
+      requestAnimationFrame(() => {
+        const ta = taRef.current;
+        if (!ta) return;
+        ta.focus();
+        ta.setSelectionRange(pos, pos);
+      });
+      return next;
+    });
   }
 
   async function trySubmit(): Promise<void> {
@@ -231,12 +272,18 @@ export function InputComposer({
     }
     if (files.length === 0) return;
     e.preventDefault();
-    void uploadFiles(files);
+    const target = e.currentTarget;
+    void uploadFiles(files, {
+      insertIntoText: true,
+      selectionStart: target.selectionStart,
+      selectionEnd: target.selectionEnd,
+    });
   }
 
   const trimmed = text.trim();
   const isSlash = trimmed.startsWith('/');
-  const sendDisabled = uploading || trimmed.length === 0 || (!sessionId && !isSlash);
+  const hasAttachments = composerAttachments.length > 0;
+  const sendDisabled = uploading || (!hasAttachments && trimmed.length === 0) || (!sessionId && !isSlash);
 
   return (
     <>
@@ -308,6 +355,11 @@ export function InputComposer({
       <LocalPickerDialog />
     </>
   );
+}
+
+function clampIndex(v: number, max: number): number {
+  if (!Number.isFinite(v)) return max;
+  return Math.max(0, Math.min(max, Math.trunc(v)));
 }
 
 const composerStyle: React.CSSProperties = {

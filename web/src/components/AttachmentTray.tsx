@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  composerAttachmentFromDto,
   composerStore,
   type ComposerAttachment,
   type ComposerStoreState,
@@ -72,14 +73,7 @@ export function AttachmentTray({
       for (const f of valid) {
         try {
           const dto = await uploadAttachment(f, { sessionId });
-          composerStore.addAttachments([
-            {
-              id: dto.id,
-              name: dto.userLabel,
-              size: dto.sizeBytes,
-              contentType: dto.mime,
-            },
-          ]);
+          composerStore.addAttachments([composerAttachmentFromDto(dto)]);
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
           reportError(`上传失败：${f.name} · ${m}`);

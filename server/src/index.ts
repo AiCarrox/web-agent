@@ -181,6 +181,7 @@ const ws = createWsServer({
   authService: auth,
   db,
   sessions,
+  attachments,
   processRegistry,
   idempotency,
   noServer: true,

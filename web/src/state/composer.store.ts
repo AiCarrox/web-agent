@@ -1,8 +1,34 @@
+import type { AttachmentDto } from '../lib/api';
+
+export type ComposerAttachmentKind = 'image' | 'text' | 'file';
+
 export interface ComposerAttachment {
   id: string;
   name?: string;
   size?: number;
   contentType?: string;
+  absPath?: string;
+  insertText?: string;
+  kind?: ComposerAttachmentKind;
+}
+
+export function composerAttachmentFromDto(dto: AttachmentDto): ComposerAttachment {
+  return {
+    id: dto.id,
+    name: dto.userLabel,
+    size: dto.sizeBytes,
+    contentType: dto.mime,
+    absPath: dto.absPath,
+    insertText: dto.insertText,
+    kind: inferComposerAttachmentKind(dto.mime),
+  };
+}
+
+export function inferComposerAttachmentKind(mime: string): ComposerAttachmentKind {
+  const m = mime.toLowerCase().trim();
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('text/') || m === 'application/json') return 'text';
+  return 'file';
 }
 
 export interface ComposerStoreState {

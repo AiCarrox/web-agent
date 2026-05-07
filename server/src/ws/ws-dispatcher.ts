@@ -1,4 +1,6 @@
 import type { WebSocket } from 'ws';
+import type { RuntimeAttachmentRef } from '@web-agent/shared';
+import type { AttachmentRow, AttachmentService } from '../attachments/attachment.service.js';
 import type { ProcessRegistry } from '../process/process-registry.js';
 import type { SessionService, Runtime, PermissionMode } from '../session/session.service.js';
 import type { IdempotencyService } from '../idempotency/idempotency.service.js';
@@ -22,6 +24,7 @@ interface RunBriefRow {
 export interface DispatcherDeps {
   db: DB;
   sessions: SessionService;
+  attachments: AttachmentService;
   processRegistry: ProcessRegistry;
   idempotency: IdempotencyService;
   send: (ws: WebSocket, payload: unknown) => void;
@@ -220,13 +223,17 @@ export class WsDispatcher {
               permissionMode: msg.permissionMode,
             });
           }
+          const attachmentIds = uniqueIds(msg.attachments ?? []);
+          const attachments = this.resolveAttachments(msg.sessionId, attachmentIds);
           const start = await this.deps.processRegistry.start({
             sessionId: msg.sessionId,
             message: msg.message,
+            attachments,
             ...(msg.permissionMode !== undefined
               ? { permissionModeOverride: msg.permissionMode }
               : {}),
           });
+          this.deps.attachments.markConsumed(attachmentIds, start.runId);
           return {
             status: 'ok' as const,
             pointer: { runId: start.runId, status: start.status },
@@ -292,10 +299,14 @@ export class WsDispatcher {
       msg.clientOpId,
       async () => {
         try {
+          const attachmentIds = uniqueIds(msg.attachments ?? []);
+          const attachments = this.resolveAttachments(msg.sessionId, attachmentIds);
           const start = await this.deps.processRegistry.start({
             sessionId: msg.sessionId,
             message: msg.text,
+            attachments,
           });
+          this.deps.attachments.markConsumed(attachmentIds, start.runId);
           return {
             status: 'ok' as const,
             pointer: { runId: start.runId, status: start.status },
@@ -321,6 +332,25 @@ export class WsDispatcher {
       runId: p.runId,
       status: p.status,
     });
+  }
+
+  private resolveAttachments(
+    sessionId: string,
+    attachmentIds: readonly string[],
+  ): RuntimeAttachmentRef[] {
+    if (attachmentIds.length === 0) return [];
+    const rows = this.deps.attachments.listByIds(attachmentIds);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const out: RuntimeAttachmentRef[] = [];
+    for (const id of attachmentIds) {
+      const row = byId.get(id);
+      if (!row) throw new Error('attachment_not_found');
+      if (row.sessionId !== null && row.sessionId !== sessionId) {
+        throw new Error('attachment_session_mismatch');
+      }
+      out.push(attachmentRowToRuntimeRef(row));
+    }
+    return out;
   }
 
   async handleInteractionResolve(
@@ -401,6 +431,34 @@ export class WsDispatcher {
       }
     }
   }
+}
+
+function uniqueIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function attachmentRowToRuntimeRef(row: AttachmentRow): RuntimeAttachmentRef {
+  return {
+    id: row.id,
+    absolutePath: row.absPath,
+    mime: row.mime,
+    kind: inferRuntimeAttachmentKind(row.mime),
+    userLabel: row.userLabel,
+  };
+}
+
+function inferRuntimeAttachmentKind(mime: string): RuntimeAttachmentRef['kind'] {
+  const m = mime.toLowerCase().trim();
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('text/') || m === 'application/json') return 'text';
+  return 'file';
 }
 
 function parseJsonObject(s: string | null): Record<string, unknown> {
