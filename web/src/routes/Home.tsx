@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SessionList } from '../components/SessionList';
+import { CreateSessionModal } from '../components/CreateSessionModal';
 import { EventTimeline, type TimelineEvent } from '../components/EventTimeline';
 import { InteractionDialog } from '../components/InteractionDialog';
 import { InputComposer } from '../components/InputComposer';
@@ -7,9 +8,9 @@ import { AttachmentTray } from '../components/AttachmentTray';
 import { MobileDrawer } from '../components/MobileDrawer';
 import { interactionStore } from '../state/interaction.store';
 import {
-  createSession,
   getToken,
   listSessions,
+  deleteSession,
   type ApiError,
   type Session,
 } from '../lib/api';
@@ -20,7 +21,6 @@ const MOBILE_BREAKPOINT = 768;
 export function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [eventsBySession, setEventsBySession] = useState<Record<string, TimelineEvent[]>>({});
@@ -30,6 +30,8 @@ export function Home() {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [composerUploading, setComposerUploading] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
 
@@ -147,24 +149,53 @@ export function Home() {
   }, [activeId]);
 
   async function onCreateSession() {
-    setCreating(true);
-    setListError(null);
-    try {
-      const s = await createSession({ runtime: 'claude' });
-      setSessions((prev) => [s, ...prev]);
+    setCreateModalOpen(true);
+  }
+
+  function onSessionCreated(s: { id: string }) {
+    // Re-fetch to get full session object with all fields
+    listSessions({ limit: 50 }).then((r) => {
+      setSessions(r.items);
       setActiveId(s.id);
-      if (isMobile) setDrawerOpen(false);
-    } catch (e) {
-      const err = e as ApiError;
-      setListError(err.message ?? '创建会话失败');
-    } finally {
-      setCreating(false);
-    }
+    });
+    setCreateModalOpen(false);
+    if (isMobile) setDrawerOpen(false);
   }
 
   function onSelect(id: string) {
     setActiveId(id);
     if (isMobile) setDrawerOpen(false);
+  }
+
+  async function onDeleteSession(session: Session) {
+    if (session.status === 'running') {
+      setListError('运行中的会话不能删除，请先停止 run。');
+      return;
+    }
+    const ok = window.confirm(
+      `确定删除会话「${session.title || session.id}」吗？\n\n这会同时删除 web-agent 记录以及 Claude/Codex 原生历史，无法恢复。`,
+    );
+    if (!ok) return;
+    setDeletingId(session.id);
+    setListError(null);
+    try {
+      await deleteSession(session.id);
+      setEventsBySession((prev) => {
+        const next = { ...prev };
+        delete next[session.id];
+        return next;
+      });
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== session.id);
+        if (activeId === session.id) setActiveId(next[0]?.id ?? null);
+        return next;
+      });
+    } catch (e) {
+      const err = e as ApiError;
+      setListError(err.message ?? '删除会话失败');
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   const activeSession = useMemo(
@@ -216,7 +247,8 @@ export function Home() {
           loading={loading}
           onSelect={onSelect}
           onCreate={onCreateSession}
-          creating={creating}
+          onDelete={onDeleteSession}
+          deletingId={deletingId}
           error={listError}
         />
       )}
@@ -229,7 +261,8 @@ export function Home() {
             loading={loading}
             onSelect={onSelect}
             onCreate={onCreateSession}
-            creating={creating}
+            onDelete={onDeleteSession}
+            deletingId={deletingId}
             error={listError}
           />
         </MobileDrawer>
@@ -269,6 +302,12 @@ export function Home() {
       )}
 
       <InteractionDialog />
+
+      <CreateSessionModal
+        open={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        onCreated={onSessionCreated}
+      />
     </div>
   );
 }

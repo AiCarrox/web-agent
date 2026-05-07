@@ -7,6 +7,7 @@ import type { DB } from '../db/database.js';
 import type { EventLogService } from '../session/event-log.service.js';
 import type { Runtime, PermissionMode } from '../session/session.service.js';
 import type { AgentRuntime } from '../runtime/agent-runtime.js';
+import { readNativeTitle } from '../runtime/title-reader.js';
 import type { SecretBox } from '../crypto/secret.js';
 import { materializeProfile } from '../runtime/profile-materializer.js';
 import { cwdExists, findActiveRunsAtCwd } from './cwd-guard.js';
@@ -338,6 +339,15 @@ export class ProcessRegistry {
             this.db
               .prepare('UPDATE sessions SET resume_target = ?, updated_at = ? WHERE id = ?')
               .run(target, this.now(), session.id);
+            if (target) {
+              const nativeTitle = readNativeTitle(homeDir, session.runtime as 'claude' | 'codex', target);
+              if (nativeTitle) {
+                const defaultTitle = `${session.runtime} session`;
+                this.db
+                  .prepare('UPDATE sessions SET title = ? WHERE id = ? AND title = ?')
+                  .run(nativeTitle, session.id, defaultTitle);
+              }
+            }
             continue;
           }
           try {

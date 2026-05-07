@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import { isAbsolute, resolve as pathResolve } from 'node:path';
 import type { DB } from '../db/database.js';
+import { readNativeTitle } from '../runtime/title-reader.js';
 
 export type Runtime = 'claude' | 'codex';
 export type PermissionMode = 'standard' | 'yolo';
@@ -46,7 +47,7 @@ export interface ListOptions {
 
 const DEFAULT_CWD = '/root/work';
 
-interface SessionRow {
+export interface SessionRow {
   id: string;
   title: string;
   runtime: string;
@@ -60,6 +61,10 @@ interface SessionRow {
   created_at: number;
   updated_at: number;
   archived_at: number | null;
+}
+
+interface RunHomeRow {
+  home_dir: string;
 }
 
 function rowToSession(row: SessionRow): Session {
@@ -100,6 +105,26 @@ function validateCwd(input: string): string {
   return resolved;
 }
 
+export function backfillSessionTitles(db: DB, rows: SessionRow[]): void {
+  for (const row of rows) {
+    const defaultTitle = `${row.runtime} session`;
+    if (row.title === defaultTitle && row.resume_target) {
+      const lastRun = db
+        .prepare(
+          "SELECT home_dir FROM runs WHERE session_id = ? AND status IN ('completed','failed','aborted') ORDER BY started_at DESC LIMIT 1",
+        )
+        .get(row.id) as { home_dir: string } | undefined;
+      if (lastRun) {
+        const nativeTitle = readNativeTitle(lastRun.home_dir, row.runtime as Runtime, row.resume_target);
+        if (nativeTitle) {
+          row.title = nativeTitle;
+          db.prepare('UPDATE sessions SET title = ? WHERE id = ?').run(nativeTitle, row.id);
+        }
+      }
+    }
+  }
+}
+
 export class SessionService {
   constructor(private readonly db: DB) {}
 
@@ -108,6 +133,7 @@ export class SessionService {
       ? 'SELECT * FROM sessions ORDER BY updated_at DESC'
       : 'SELECT * FROM sessions WHERE archived_at IS NULL ORDER BY updated_at DESC';
     const rows = this.db.prepare(sql).all() as SessionRow[];
+    backfillSessionTitles(this.db, rows);
     return rows.map(rowToSession);
   }
 
@@ -206,5 +232,22 @@ export class SessionService {
       .prepare('UPDATE sessions SET archived_at = ?, updated_at = ? WHERE id = ?')
       .run(now, now, id);
     return this.get(id)!;
+  }
+
+  delete(id: string): void {
+    const existing = this.get(id);
+    if (!existing) throw new Error('session_not_found');
+    if (existing.status === 'running') throw new Error('session_running');
+    const rows = this.db
+      .prepare('SELECT home_dir FROM runs WHERE session_id = ?')
+      .all(id) as RunHomeRow[];
+    for (const row of rows) {
+      try {
+        rmSync(row.home_dir, { recursive: true, force: true });
+      } catch {
+        /* ignore filesystem cleanup errors */
+      }
+    }
+    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
   }
 }

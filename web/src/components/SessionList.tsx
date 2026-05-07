@@ -6,6 +6,8 @@ interface Props {
   loading?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
+  onDelete: (session: Session) => void;
+  deletingId?: string | null;
   creating?: boolean;
   error?: string | null;
 }
@@ -32,21 +34,45 @@ export function SessionList(props: Props) {
           <div style={emptyStyle}>暂无会话，点击「新建」开始</div>
         ) : (
           props.sessions.map((s) => (
-            <button
+            <div
               key={s.id}
-              type="button"
-              className="session-item"
-              onClick={() => props.onSelect(s.id)}
+              className="session-item-wrap"
               style={{
-                ...itemStyle,
+                ...itemWrapStyle,
                 background: s.id === props.activeId ? '#eaf1ff' : 'transparent',
               }}
             >
-              <div style={titleStyle}>{s.title || '(未命名)'}</div>
-              <div style={metaStyle}>
-                {s.runtime} · {s.status}
-              </div>
-            </button>
+              <button
+                type="button"
+                className="session-item"
+                onClick={() => props.onSelect(s.id)}
+                style={itemStyle}
+              >
+                <div style={titleStyle}>{s.title || '(未命名)'}</div>
+                <div style={metaStyle}>
+                  {s.runtime}
+                  {s.resumeTarget && s.status === 'idle' && (
+                    <span style={resumeBadgeStyle}>可恢复</span>
+                  )}
+                  {s.status === 'running' && (
+                    <span style={runningBadgeStyle}>运行中</span>
+                  )}
+                </div>
+              </button>
+              <button
+                type="button"
+                aria-label={`删除会话 ${s.title || s.id}`}
+                title="删除会话"
+                disabled={props.deletingId === s.id || s.status === 'running'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onDelete(s);
+                }}
+                style={deleteBtnStyle}
+              >
+                {props.deletingId === s.id ? '…' : '🗑'}
+              </button>
+            </div>
           ))
         )}
       </div>
@@ -77,14 +103,29 @@ const createBtnStyle: React.CSSProperties = {
   borderRadius: 4,
   cursor: 'pointer',
 };
+const itemWrapStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'stretch',
+  borderBottom: '1px solid #eee',
+};
 const itemStyle: React.CSSProperties = {
-  width: '100%',
+  flex: 1,
+  minWidth: 0,
   textAlign: 'left',
   padding: '10px 16px',
   border: 'none',
-  borderBottom: '1px solid #eee',
   cursor: 'pointer',
   font: 'inherit',
+  background: 'transparent',
+};
+const deleteBtnStyle: React.CSSProperties = {
+  width: 36,
+  border: 'none',
+  background: 'transparent',
+  color: '#777',
+  cursor: 'pointer',
+  fontSize: 14,
+  opacity: 0.75,
 };
 const titleStyle: React.CSSProperties = {
   fontSize: 13,
@@ -94,7 +135,23 @@ const titleStyle: React.CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
 };
-const metaStyle: React.CSSProperties = { fontSize: 11, color: '#888', marginTop: 2 };
+const metaStyle: React.CSSProperties = { fontSize: 11, color: '#888', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 };
+const resumeBadgeStyle: React.CSSProperties = {
+  fontSize: 10,
+  color: '#0a7d33',
+  background: '#e7f5ec',
+  padding: '1px 5px',
+  borderRadius: 8,
+  lineHeight: '14px',
+};
+const runningBadgeStyle: React.CSSProperties = {
+  fontSize: 10,
+  color: '#a06a00',
+  background: '#fff5e0',
+  padding: '1px 5px',
+  borderRadius: 8,
+  lineHeight: '14px',
+};
 const emptyStyle: React.CSSProperties = {
   padding: '24px 16px',
   fontSize: 12,

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { DB } from '../../db/database.js';
 import type { SessionService, Session } from '../../session/session.service.js';
+import { backfillSessionTitles, type SessionRow } from '../../session/session.service.js';
 
 export interface SessionsRouterDeps {
   db: DB;
@@ -29,22 +30,6 @@ interface EventRow {
   payload: string;
   raw_ref: string | null;
   created_at: number;
-}
-
-interface SessionRow {
-  id: string;
-  title: string;
-  runtime: string;
-  cwd: string;
-  profile_id: string | null;
-  model: string | null;
-  permission_mode: string;
-  resume_target: string | null;
-  status: string;
-  last_seq: number;
-  created_at: number;
-  updated_at: number;
-  archived_at: number | null;
 }
 
 const EVENTS_DEFAULT_LIMIT = 200;
@@ -289,6 +274,7 @@ export function createSessionsRouter(deps: SessionsRouterDeps): Hono {
     params.push(limit + 1);
 
     const rows = deps.db.prepare(sql).all(...params) as SessionRow[];
+    backfillSessionTitles(deps.db, rows);
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     const items = page.map(rowToSessionItem);
@@ -314,6 +300,17 @@ export function createSessionsRouter(deps: SessionsRouterDeps): Hono {
     try {
       const s = deps.sessions.updateSettings(id, parsed);
       return c.json(toSessionItem(s));
+    } catch (e) {
+      const { status, body } = mapServiceError(e);
+      return c.json(body, status);
+    }
+  });
+
+  r.delete('/api/sessions/:id', (c) => {
+    const id = c.req.param('id');
+    try {
+      deps.sessions.delete(id);
+      return c.body(null, 204);
     } catch (e) {
       const { status, body } = mapServiceError(e);
       return c.json(body, status);

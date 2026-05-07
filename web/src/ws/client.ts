@@ -105,6 +105,7 @@ export function createWsClient(opts: WsClientOptions): WsClient {
   let attempt = 0;
 
   const wantedSessions = new Set<string>();
+  const loadedSessions = new Set<string>();
   const msgListeners = new Set<Listener>();
   const stateListeners = new Set<StateListener>();
 
@@ -151,10 +152,10 @@ export function createWsClient(opts: WsClientOptions): WsClient {
   }
 
   function sendSubscribe(sessionId: string): void {
-    const fromSeq = getLastSeq(sessionId);
-    const payload: Record<string, unknown> = { type: 'subscribe', sessionId };
-    if (fromSeq > 0) payload.fromSeq = fromSeq;
-    safeSend(payload);
+    const isFirstLoad = !loadedSessions.has(sessionId);
+    const fromSeq = isFirstLoad ? 0 : getLastSeq(sessionId);
+    loadedSessions.add(sessionId);
+    safeSend({ type: 'subscribe', sessionId, fromSeq });
   }
 
   function connect(): void {

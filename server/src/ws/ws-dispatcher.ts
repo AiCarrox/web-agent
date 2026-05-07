@@ -185,7 +185,7 @@ export class WsDispatcher {
       msg.clientOpId,
       () => {
         try {
-          this.deps.sessions.archive(msg.sessionId);
+          this.deps.sessions.delete(msg.sessionId);
           return { status: 'ok' as const, pointer: { sessionId: msg.sessionId } };
         } catch (e) {
           return {

@@ -166,6 +166,10 @@ export function createSession(input: CreateSessionInput): Promise<Session> {
   });
 }
 
+export function deleteSession(id: string): Promise<void> {
+  return request<void>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export interface Profile {
   id: string;
   name: string;
