@@ -126,6 +126,7 @@ export class ClaudeRunner implements AgentRuntime {
         out.push({
           type: 'cost',
           payload: {
+            runtime: 'claude',
             total_cost_usd: obj['total_cost_usd'] ?? null,
             duration_ms: obj['duration_ms'] ?? null,
             num_turns: obj['num_turns'] ?? null,

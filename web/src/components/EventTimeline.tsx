@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { ToolCard } from './ToolCard';
@@ -11,22 +11,84 @@ export interface TimelineEvent {
   createdAt: number;
 }
 
+type TimelineItem =
+  | { kind: 'event'; event: TimelineEvent }
+  | { kind: 'tool-group'; runId: string; events: TimelineEvent[] };
+
 interface Props {
   events: TimelineEvent[];
   emptyHint?: string;
 }
 
 export function EventTimeline({ events, emptyHint }: Props) {
+  const items = useMemo(() => groupTimelineItems(events), [events]);
   if (events.length === 0) {
     return <div style={emptyStyle}>{emptyHint ?? '尚无事件。'}</div>;
   }
   return (
     <div className="event-timeline" style={timelineStyle}>
-      {events.map((ev) => (
-        <EventRow key={`${ev.runId}-${ev.seq}`} ev={ev} />
-      ))}
+      {items.map((item) =>
+        item.kind === 'event' ? (
+          <EventRow key={`${item.event.runId}-${item.event.seq}`} ev={item.event} />
+        ) : (
+          <ToolGroupRow
+            key={`${item.runId}-tools-${item.events[0]?.seq ?? 'empty'}`}
+            events={item.events}
+          />
+        ),
+      )}
     </div>
   );
+}
+
+function groupTimelineItems(events: TimelineEvent[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  let current: TimelineEvent[] = [];
+  for (const ev of events) {
+    if (ev.eventType === 'tool_call' || ev.eventType === 'tool_result') {
+      current.push(ev);
+      continue;
+    }
+    if (current.length > 0) {
+      items.push({ kind: 'tool-group', runId: current[0]!.runId, events: current });
+      current = [];
+    }
+    items.push({ kind: 'event', event: ev });
+  }
+  if (current.length > 0) {
+    items.push({ kind: 'tool-group', runId: current[0]!.runId, events: current });
+  }
+  return items;
+}
+
+function ToolGroupRow({ events }: { events: TimelineEvent[] }) {
+  const [open, setOpen] = useState(false);
+  const failed = events.some((ev) => isRecord(ev.payload) && ev.payload.is_error === true);
+  const names = Array.from(new Set(events.map(toolEventName).filter(Boolean))).slice(0, 3);
+  const label = names.length > 0 ? names.join(' / ') : '工具调用';
+  return (
+    <div className="event-row event-tool-group" style={toolGroupStyle(failed)}>
+      <button type="button" onClick={() => setOpen((v) => !v)} style={toolGroupHeaderStyle}>
+        <span style={toolGroupChevronStyle}>{open ? '▾' : '▸'}</span>
+        <span style={toolGroupTitleStyle}>工具调用</span>
+        <span style={toolGroupMetaStyle}>{events.length} 条 · {label}</span>
+      </button>
+      {open && (
+        <div style={toolGroupBodyStyle}>
+          {events.map((ev) => (
+            <ToolCard key={`${ev.runId}-${ev.seq}`} event={ev} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function toolEventName(ev: TimelineEvent): string {
+  const payload = isRecord(ev.payload) ? ev.payload : {};
+  const input = isRecord(payload.input) ? payload.input : payload;
+  const v = payload.name ?? payload.tool_name ?? input.name ?? '';
+  return typeof v === 'string' ? v : '';
 }
 
 function EventRow({ ev }: { ev: TimelineEvent }) {
@@ -165,12 +227,37 @@ function ErrorRow({ ev }: { ev: TimelineEvent }) {
 }
 
 function CostRow({ ev }: { ev: TimelineEvent }) {
-  return (
-    <div className="event-row event-cost" style={costStyle}>
-      <EventMeta ev={ev} label="cost" labelColor="#666" />
-      <pre style={subtlePreStyle}>{safeStringify(ev.payload)}</pre>
-    </div>
-  );
+  return <div className="event-row event-cost" style={costLineStyle}>{formatCostSummary(ev.payload)}</div>;
+}
+
+function formatCostSummary(payload: unknown): string {
+  const p = isRecord(payload) ? payload : {};
+  const usage = isRecord(p.usage) ? p.usage : {};
+  const runtime = p.runtime === 'codex' ? 'codex' : 'claude';
+  if (runtime === 'codex') {
+    return [
+      `输入 ${formatNum(usage.input_tokens)}`,
+      `缓存输入 ${formatNum(usage.cached_input_tokens)}`,
+      `输出 ${formatNum(usage.output_tokens)}`,
+      `推理输出 ${formatNum(usage.reasoning_output_tokens)}`,
+    ].join(' · ');
+  }
+  return [
+    `耗时 ${formatDuration(p.duration_ms)}`,
+    `输入 ${formatNum(usage.input_tokens)}`,
+    `缓存创建输入 ${formatNum(usage.cache_creation_input_tokens)}`,
+    `缓存读取输入 ${formatNum(usage.cache_read_input_tokens)}`,
+    `输出 ${formatNum(usage.output_tokens)}`,
+  ].join(' · ');
+}
+
+function formatNum(v: unknown): string {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString() : '-';
+}
+
+function formatDuration(v: unknown): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '-';
+  return `${v.toLocaleString()}ms`;
 }
 
 function DoneRow({ ev }: { ev: TimelineEvent }) {
@@ -353,10 +440,12 @@ const errorBodyStyle: React.CSSProperties = {
   wordBreak: 'break-word',
 };
 
-const costStyle: React.CSSProperties = {
+const costLineStyle: React.CSSProperties = {
+  color: '#888',
+  fontSize: 11,
+  lineHeight: 1.4,
+  padding: '4px 0 8px',
   borderBottom: '1px solid #eee',
-  padding: '6px 0',
-  opacity: 0.85,
 };
 const doneStyle: React.CSSProperties = {
   borderBottom: '1px solid #eee',
@@ -376,6 +465,31 @@ const subtlePreStyle: React.CSSProperties = {
   borderRadius: 4,
   color: '#555',
 };
+
+function toolGroupStyle(failed: boolean): React.CSSProperties {
+  return {
+    border: `1px solid ${failed ? '#f4b3b3' : '#e3e8f2'}`,
+    background: failed ? '#fff7f7' : '#f8f9fb',
+    borderRadius: 6,
+    margin: '6px 0',
+  };
+}
+const toolGroupHeaderStyle: React.CSSProperties = {
+  width: '100%',
+  border: 'none',
+  background: 'transparent',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  padding: '7px 10px',
+  cursor: 'pointer',
+  textAlign: 'left',
+  font: 'inherit',
+};
+const toolGroupChevronStyle: React.CSSProperties = { color: '#777', fontSize: 11 };
+const toolGroupTitleStyle: React.CSSProperties = { color: '#555', fontSize: 12, fontWeight: 500 };
+const toolGroupMetaStyle: React.CSSProperties = { color: '#888', fontSize: 11 };
+const toolGroupBodyStyle: React.CSSProperties = { padding: '0 8px 8px' };
 
 const cardStyle: React.CSSProperties = {
   border: '1px solid #c5d6f5',

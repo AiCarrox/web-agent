@@ -117,7 +117,7 @@ export class CodexRunner implements AgentRuntime {
       case 'turn.completed': {
         out.push({
           type: 'cost',
-          payload: { usage: obj['usage'] ?? null },
+          payload: { runtime: 'codex', usage: obj['usage'] ?? null },
         });
         out.push({
           type: 'done',
